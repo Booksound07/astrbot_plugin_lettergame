@@ -658,5 +658,13 @@
   {
     "title": "conflict",
     "is_standard": true
+  },
+  {
+    "title": "Con::neC",
+    "is_standard": true
+  },
+  {
+    "title": "Virtual Avatar",
+    "is_standard": true
   }
 ]
