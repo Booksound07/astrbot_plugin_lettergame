@@ -120,7 +120,7 @@ class GuessHandler:
                     False,
                     time.time()
                 )
-            return True, f"第 {number} 题不是 {guess_text}。
+            return True, f"第 {number} 题不是 {guess_text}。"
 
         # ===== 答对：计算题目索引和已开字母数 =====
         question_idx = number - 1
