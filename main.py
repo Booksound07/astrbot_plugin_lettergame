@@ -792,7 +792,8 @@ class LetterGame(Star):
     async def _open_limit_timeout(
         self,
         event: AstrMessageEvent,
-        umo: str
+        umo: str,
+        token=None
     ):
         await asyncio.sleep(60)
 
@@ -813,6 +814,12 @@ class LetterGame(Star):
 
         if upload_state.get("step") != "awaiting_open_limit":
             logger.info("[开字母] 当前状态不是 awaiting_open_limit，取消超时处理")
+            return
+
+        # 每次发起都会写一个 token 进等待状态。对不上说明这份状态属于后来重新发起的那一局，
+        # 本节定时器是上一局留下的，不能拿它清掉别人的状态。
+        if token is not None and upload_state.get("timeout_token") != token:
+            logger.info("[开字母] 等待状态已被后来重新发起的一局覆盖，本节超时任务放弃处理")
             return
 
         # ===== 读取暂存数据 =====
@@ -1033,6 +1040,7 @@ class LetterGame(Star):
         # 暂存本局数据，等待开启者输入限开字母数
         umo = event.unified_msg_origin
 
+        limit_token = time.time_ns()
         set_upload_state(umo, {
             "step": "awaiting_open_limit",
             "sender_id": sender_id,
@@ -1042,6 +1050,7 @@ class LetterGame(Star):
             "used_bank_names": used_bank_names,
             "sender_name": event.get_sender_name() or sender_id,
             "expire_at": time.time() + 60,
+            "timeout_token": limit_token,
         })
 
         await event.send(
@@ -1057,7 +1066,7 @@ class LetterGame(Star):
 
         # 60 秒后如果仍未设置，则按不限开开始
         asyncio.create_task(
-            self._open_limit_timeout(event, umo)
+            self._open_limit_timeout(event, umo, limit_token)
         )
 
     # ---------------------- 阻塞 LLM 回复（游戏进行中） ----------------------
@@ -1529,6 +1538,7 @@ class LetterGame(Star):
 
         puzzles = parse_preset_lines(preset["lines"])
 
+        limit_token = time.time_ns()
         set_upload_state(event.unified_msg_origin, {
             "step": "awaiting_open_limit",
             "sender_id": str(sender_id),
@@ -1539,6 +1549,7 @@ class LetterGame(Star):
             "sender_name": event.get_sender_name() or str(sender_id),
             "preset_id": preset_id,
             "expire_at": time.time() + 60,
+            "timeout_token": limit_token,
         })
 
         await event.send(event.plain_result(
@@ -1553,7 +1564,8 @@ class LetterGame(Star):
         asyncio.create_task(
             self._open_limit_timeout(
                 event,
-                event.unified_msg_origin
+                event.unified_msg_origin,
+                limit_token
             )
         )
         
