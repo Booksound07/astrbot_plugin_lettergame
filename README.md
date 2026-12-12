@@ -315,6 +315,6 @@
 
 ## 版本
 
-v3.1.7
+v3.1.8
 
 作者：ChatGPT & DeepSeek & Booksound07
