@@ -19,8 +19,9 @@ from .user_settings import (
     disable_custom_bank, enable_custom_bank,
     get_disabled_custom_banks, is_custom_bank_disabled
 )
+from .paths import PLUGIN_DATA_DIR
 
-PLUGIN_TEMP_DIR = Path.home() / ".astrbot" / "data" / "plugin_data" / "astrbot_plugin_lettergame" / "tmp"
+PLUGIN_TEMP_DIR = PLUGIN_DATA_DIR / "tmp"
 
 # 全局状态（由 main.py 传入）
 pending_upload = {}

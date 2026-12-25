@@ -4,14 +4,9 @@ import os
 import tempfile
 
 from astrbot.api import logger
+from .paths import PLUGIN_DATA_DIR
+DATA_DIR = PLUGIN_DATA_DIR
 
-DATA_DIR = (
-    Path.home()
-    / ".astrbot"
-    / "data"
-    / "plugin_data"
-    / "astrbot_plugin_lettergame"
-)
 
 COMPETITION_FILE = DATA_DIR / "competition_settings.json"
 

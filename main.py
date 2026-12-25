@@ -115,7 +115,7 @@ bank_manager = SongBankManager()
 approval_mgr = AliasApprovalManager()
 init_handlers(gm, bank_manager, approval_mgr)
 # 插件临时文件目录
-PLUGIN_TEMP_DIR = Path.home() / ".astrbot" / "data" / "plugin_data" / "astrbot_plugin_lettergame" / "tmp"
+PLUGIN_TEMP_DIR = PLUGIN_DATA_DIR / "tmp"
 safe_mkdir(PLUGIN_TEMP_DIR)
 
 class LetterGame(Star):

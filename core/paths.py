@@ -1,15 +1,13 @@
 from pathlib import Path
 import shutil
 
-PLUGIN_DIR = Path(__file__).resolve().parent.parent
+from astrbot.api.util import get_astrbot_plugin_data_path
 
-PLUGIN_DATA_DIR = (
-    Path.home()
-    / ".astrbot"
-    / "data"
-    / "plugin_data"
-    / "astrbot_plugin_lettergame"
-)
+PLUGIN_DIR = Path(__file__).resolve().parent.parent
+PLUGIN_NAME = "astrbot_plugin_lettergame"
+
+# 运行期数据目录统一走 AstrBot 的 data/plugin_data/<插件名>，不再自己拼 ~/.astrbot
+PLUGIN_DATA_DIR = Path(get_astrbot_plugin_data_path()) / PLUGIN_NAME
 
 # 运行期题库目录：所有读写都走这里
 BANK_DIR = PLUGIN_DATA_DIR / "banks"

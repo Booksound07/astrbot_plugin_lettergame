@@ -47,10 +47,11 @@ import json
 import time
 
 from pathlib import Path
+from .paths import PLUGIN_DATA_DIR
+DATA_DIR = PLUGIN_DATA_DIR
 
 
 
-DATA_DIR = Path.home() / ".astrbot" / "data" / "plugin_data" / "astrbot_plugin_lettergame"
 
 LOG_FILE = DATA_DIR / "review_log.json"
 

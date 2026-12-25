@@ -3,15 +3,8 @@ import json
 import time
 
 from .user_name_cache import update_user_name
-from .paths import safe_mkdir
+from .paths import safe_mkdir, PLUGIN_DATA_DIR
 
-PLUGIN_DATA_DIR = (
-    Path.home()
-    / ".astrbot"
-    / "data"
-    / "plugin_data"
-    / "astrbot_plugin_lettergame"
-)
 
 PRESET_DIR = (
     PLUGIN_DATA_DIR

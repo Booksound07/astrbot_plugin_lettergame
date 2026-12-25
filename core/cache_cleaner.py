@@ -18,14 +18,8 @@ import time
 from pathlib import Path
 
 from astrbot.api import logger
+from .paths import PLUGIN_DATA_DIR
 
-PLUGIN_DATA_DIR = (
-    Path.home()
-    / ".astrbot"
-    / "data"
-    / "plugin_data"
-    / "astrbot_plugin_lettergame"
-)
 
 CACHE_ROOT = PLUGIN_DATA_DIR / "cache"
 

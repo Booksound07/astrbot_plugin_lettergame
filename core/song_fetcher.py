@@ -23,11 +23,7 @@ except Exception:
     def normalize_spaces(t):
         return " ".join(str(t).split())
 
-from .paths import BANK_DIR
-DATA_DIR = (
-    Path.home() / ".astrbot" / "data" / "plugin_data"
-    / "astrbot_plugin_lettergame"
-)
+from .paths import BANK_DIR, PLUGIN_DATA_DIR as DATA_DIR
 PENDING_FILE = DATA_DIR / "pending_songs.json"
 
 BILI_UIDS = {

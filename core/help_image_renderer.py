@@ -5,17 +5,10 @@ from PIL import Image, ImageDraw, ImageFont, ImageFilter, ImageEnhance
 from pathlib import Path
 
 from .image_renderer import load_font, round_corner
-from .paths import safe_mkdir
+from .paths import safe_mkdir, PLUGIN_DATA_DIR
 
 PLUGIN_NAME = "astrbot_plugin_lettergame"
 
-PLUGIN_DATA_DIR = (
-    Path.home()
-    / ".astrbot"
-    / "data"
-    / "plugin_data"
-    / PLUGIN_NAME
-)
 
 FONT_DIR = (
     PLUGIN_DATA_DIR

@@ -1,7 +1,7 @@
 import json
 from pathlib import Path
+from .paths import PLUGIN_DATA_DIR
 
-PLUGIN_DATA_DIR = Path.home() / ".astrbot" / "data" / "plugin_data" / "astrbot_plugin_lettergame"
 CACHE_DIR = PLUGIN_DATA_DIR / "cache" / "user_name_cache"
 CACHE_FILE = CACHE_DIR / "names.json"
 

@@ -2,10 +2,10 @@ from PIL import Image, ImageDraw
 from pathlib import Path
 import time
 from .image_renderer import load_font
-from .paths import safe_mkdir
+from .paths import safe_mkdir, PLUGIN_DATA_DIR
 
 # 缓存目录
-CACHE_DIR = Path.home() / ".astrbot" / "data" / "plugin_data" / "astrbot_plugin_lettergame" / "cache" / "boards"
+CACHE_DIR = PLUGIN_DATA_DIR / "cache" / "boards"
 safe_mkdir(CACHE_DIR)
 
 def render_board_image(questions, open_chars=None, width=800, font_size=20, line_height=30, margin=20):

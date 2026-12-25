@@ -1,23 +1,11 @@
 from pathlib import Path
-from .paths import safe_mkdir
+from .paths import safe_mkdir, PLUGIN_DATA_DIR
+DATA_DIR = PLUGIN_DATA_DIR
 
 import json
 
 
 
-DATA_DIR = (
-
-    Path.home()
-
-    / ".astrbot"
-
-    / "data"
-
-    / "plugin_data"
-
-    / "astrbot_plugin_lettergame"
-
-)
 
 
 

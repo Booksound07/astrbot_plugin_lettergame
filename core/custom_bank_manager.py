@@ -5,9 +5,8 @@ import shutil
 from pathlib import Path
 
 from .matcher import normalize_spaces
-from .paths import safe_mkdir
+from .paths import safe_mkdir, PLUGIN_DATA_DIR
 
-PLUGIN_DATA_DIR = Path.home() / ".astrbot" / "data" / "plugin_data" / "astrbot_plugin_lettergame"
 # ========== 目录安全防护 ==========
 _SAFE_SEG = re.compile(r"^[0-9A-Za-z_.\-]{1,64}$")
 
