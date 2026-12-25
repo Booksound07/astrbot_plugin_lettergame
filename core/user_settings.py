@@ -1,11 +1,12 @@
 from pathlib import Path
 import json
 from typing import List
+from .paths import safe_mkdir
 
 DATA_DIR = Path.home() / ".astrbot" / "data" / "plugin_data" / "astrbot_plugin_lettergame"
 USER_SETTINGS_DIR = DATA_DIR / "user_settings"
 
-USER_SETTINGS_DIR.mkdir(parents=True, exist_ok=True)
+safe_mkdir(USER_SETTINGS_DIR)
 
 def get_user_settings_file(user_id: str) -> Path:
     return USER_SETTINGS_DIR / f"{user_id}.json"

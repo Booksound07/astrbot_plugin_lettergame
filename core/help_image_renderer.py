@@ -5,6 +5,7 @@ from PIL import Image, ImageDraw, ImageFont, ImageFilter, ImageEnhance
 from pathlib import Path
 
 from .image_renderer import load_font, round_corner
+from .paths import safe_mkdir
 
 PLUGIN_NAME = "astrbot_plugin_lettergame"
 
@@ -31,20 +32,11 @@ HELP_CACHE_DIR = (
     / "help"
 )
 
-FONT_DIR.mkdir(
-    parents=True,
-    exist_ok=True
-)
+safe_mkdir(FONT_DIR)
 
-CACHE_DIR.mkdir(
-    parents=True,
-    exist_ok=True
-)
+safe_mkdir(CACHE_DIR)
 
-HELP_CACHE_DIR.mkdir(
-    parents=True,
-    exist_ok=True
-)
+safe_mkdir(HELP_CACHE_DIR)
 
 FONT_NAME = "NotoSansSChineseMedium.ttf"
 CARD_WIDTH = 880

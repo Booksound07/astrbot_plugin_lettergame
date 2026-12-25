@@ -199,7 +199,7 @@
     "title": "Fairy's Crown",
     "is_standard": true
   },
- {
+  {
     "title": "Frozen Heart",
     "is_standard": true
   },
@@ -665,6 +665,10 @@
   },
   {
     "title": "Virtual Avatar",
+    "is_standard": true
+  },
+  {
+    "title": "Lazy Life 2.0",
     "is_standard": true
   }
 ]

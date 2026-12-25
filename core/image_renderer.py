@@ -13,6 +13,7 @@ from PIL import (
     ImageFilter,
     ImageEnhance
 )
+from .paths import safe_mkdir
 
 PLUGIN_NAME = "astrbot_plugin_lettergame"
 
@@ -29,10 +30,7 @@ FONT_DIR = (
     / "fonts"
 )
 
-FONT_DIR.mkdir(
-    parents=True,
-    exist_ok=True
-)
+safe_mkdir(FONT_DIR)
 
 FONT_NAME = "NotoSansSChineseMedium.ttf"
 

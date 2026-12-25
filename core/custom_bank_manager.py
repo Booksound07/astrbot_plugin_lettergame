@@ -5,6 +5,7 @@ import shutil
 from pathlib import Path
 
 from .matcher import normalize_spaces
+from .paths import safe_mkdir
 
 PLUGIN_DATA_DIR = Path.home() / ".astrbot" / "data" / "plugin_data" / "astrbot_plugin_lettergame"
 # ========== 目录安全防护 ==========
@@ -70,7 +71,7 @@ CUSTOM_BANK_DIR = _SafeBankRoot(PLUGIN_DATA_DIR / "custom_banks")
 GLOBAL_INDEX_FILE = CUSTOM_BANK_DIR / "index.json"
 
 # ========== 确保目录存在 ==========
-CUSTOM_BANK_DIR.mkdir(parents=True, exist_ok=True)
+safe_mkdir(CUSTOM_BANK_DIR)
 
 # ========== 全局索引操作 ==========
 def _get_global_index() -> dict:

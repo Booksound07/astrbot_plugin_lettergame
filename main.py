@@ -46,6 +46,7 @@ from .core.helpers import (
     send_question_board, set_plugin_admins
 )
 from .core.quote import quote_result, quote_send
+from .core.paths import safe_mkdir, BANK_DIR, ALIAS_DIR, PLUGIN_DATA_DIR
 from .core.constants import *
 from .core import song_fetcher
 from .core.alias_approval import AliasApprovalManager
@@ -115,7 +116,7 @@ approval_mgr = AliasApprovalManager()
 init_handlers(gm, bank_manager, approval_mgr)
 # 插件临时文件目录
 PLUGIN_TEMP_DIR = Path.home() / ".astrbot" / "data" / "plugin_data" / "astrbot_plugin_lettergame" / "tmp"
-PLUGIN_TEMP_DIR.mkdir(parents=True, exist_ok=True)
+safe_mkdir(PLUGIN_TEMP_DIR)
 
 class LetterGame(Star):
     def __init__(self, context: Context, config: AstrBotConfig | None = None):
@@ -228,6 +229,34 @@ class LetterGame(Star):
         key = event.unified_msg_origin
         
         # ============================================================
+        # 1.5 内置题库缺少信息：启动后找管理员确认是否从插件目录同步
+        # ============================================================
+        try:
+            from .core import bank_sync
+            if (
+                bank_sync.has_pending()
+                and not get_upload_state(umo)
+                and self.is_plugin_admin(event)
+            ):
+                pending_data = bank_sync.get_pending() or {}
+                banks = pending_data.get("banks") or []
+                set_upload_state(umo, {
+                    "step": "awaiting_bank_sync_confirm",
+                    "banks": banks,
+                    "sender_id": user_id,
+                })
+                await event.send(event.plain_result("\n".join([
+                    "检测到插件目录的内置题库里有新信息（曲师、章节、定数等），当前题库缺少这些字段。",
+                    "涉及题库：" + "、".join(banks),
+                    "输入 1 确认同步，输入 2 取消（取消后到下次插件更新前不再询问）。",
+                ])))
+                event.call_llm = False
+                event.stop_event()
+                return
+        except Exception as e:
+            logger.warning(f"[LetterGame] 检查题库同步状态失败: {e}")
+
+        # ============================================================
         # 2. 设置限开
         # ============================================================
         upload_state = get_upload_state(umo)
@@ -338,6 +367,7 @@ class LetterGame(Star):
                     "awaiting_import_confirm",
                     "awaiting_open_limit",
                     "awaiting_bank_import",
+                    "awaiting_bank_import_confirm",
                 ]
             ):
                 clear_upload_state(umo)
@@ -457,6 +487,18 @@ class LetterGame(Star):
                     umo,
                     text,
                     upload_state
+                )
+
+            elif upload_state["step"] == "awaiting_bank_import_confirm":
+
+                handled = await self._confirm_bank_import(
+                    event, user_id, umo, text, upload_state
+                )
+
+            elif upload_state["step"] == "awaiting_bank_sync_confirm":
+
+                handled = await self._confirm_bank_sync(
+                    event, user_id, umo, text, upload_state
                 )
 
             else:
@@ -2431,10 +2473,48 @@ class LetterGame(Star):
 
         target = extract_args(event)
         if not target:
-            await event.send(event.plain_result("用法：/查曲 [曲名或别名]"))
+            await event.send(event.plain_result(
+                "用法：/查曲 [曲名或别名]\n"
+                "或按标签筛选：/查曲 in定数>=16 and bpm>=190 and 章节=c8\n"
+                "（条件用 and 连接，比较符两边不能有空格，可加 phigros/rizline/milthm/orzmic 限定题库）"
+            ))
             return
 
         user_id = event.get_sender_id()
+
+        # ===== 标签条件筛选：出现 and、比较符或题库名就走这里 =====
+        from .core.tag_query import parse_tag_query, filter_songs, describe_conds
+        parsed = parse_tag_query(target)
+        if parsed["is_tag"]:
+            if parsed["errors"]:
+                await event.send(event.plain_result("筛选条件出错：\n" + "\n".join(parsed["errors"])))
+                return
+            hits = [
+                s for s in filter_songs(bank_manager.get_all_songs(), parsed)
+                if s.get("is_standard", True)
+            ]
+            cond_text = describe_conds(parsed)
+            if not hits:
+                await event.send(event.plain_result(f"没有找到符合条件的曲目（{cond_text}）"))
+                return
+            key = event.unified_msg_origin
+            if len(hits) == 1:
+                set_pending_alias(key, {"song": hits[0], "expire": time.time() + PENDING_ALIAS_TIMEOUT})
+                await show_song_info(event, hits[0], user_id)
+                return
+            set_pending_query(key, {"songs": hits, "expire": time.time() + PENDING_QUERY_TIMEOUT})
+            show = min(len(hits), 50)
+            lines = [f"找到 {len(hits)} 首（{cond_text}）："]
+            for i, song in enumerate(hits[:show], 1):
+                lines.append(f"{i}. {song['title']}")
+            if len(hits) > show:
+                lines.append(f"……还有 {len(hits) - show} 首未展示，把条件范围改小点吧")
+            else:
+                lines.append("输入序号查看详情")
+            await event.send(event.plain_result("\n".join(lines)))
+            asyncio.create_task(self._pending_query_timeout(event, key, PENDING_QUERY_TIMEOUT))
+            return
+
         target_norm = normalize_search(target)
         exact_matches = []
         fuzzy_matches = []
@@ -3378,8 +3458,11 @@ class LetterGame(Star):
             lines = [
                 "用法：/导入题库 [题库名]，随后发送 Excel 文件。",
                 "",
-                "Excel 表头需要：曲名、是否是标准曲名，可选一列别名。",
-                "写入已存在内置题库名会覆盖该题库现有数据，且无法撤销。",
+                "支持两种表：",
+                "· 速查表：曲名、是否是标准曲名，可选别名列",
+                "· 曲目信息表：曲名、曲师名义、章节、各难度定数等，自动补全标签",
+                "（两种表数据内容可同时存在）",
+                "导入是合并式：新曲追加，已有曲只补缺的字段，不覆盖原有内容。",
                 "",
             ]
             if names:
@@ -3403,21 +3486,19 @@ class LetterGame(Star):
 
         head = ""
         if exist:
-            head = "⚠️ 该题库已存在，导入会覆盖现有数据，且无法撤销。\n\n"
+            head = "该题库已存在，本次为合并导入：只补缺的字段，不覆盖原有内容。\n\n"
 
         await event.send(event.plain_result(
-            f"{head}请发送 Excel 文件，表头需要：曲名、是否是标准曲名，可选一列别名。\n"
+            f"{head}请发送 Excel 文件（速查表或曲目信息表均可）。\n"
             f"发送 取消 可中止。"
         ))
 
     async def _import_bank_from_file(self, event, user_id, umo, upload_state):
-        """收到 Excel 后写入题库"""
+        """收到 Excel 后解析并与现有题库合并，先出预览等确认"""
         import asyncio as _asyncio
-        import json as _json
         import time as _time
         import requests as _requests
-        from .core.paths import BANK_DIR, ALIAS_DIR, PLUGIN_DATA_DIR
-        from .core.excel_parser import parse_excel
+        from .core.paths import PLUGIN_DATA_DIR
 
         name = str(upload_state.get("bank_name", "")).strip()
         if not name:
@@ -3437,13 +3518,10 @@ class LetterGame(Star):
         temp_dir.mkdir(parents=True, exist_ok=True)
         temp_path = temp_dir / f"bank_import_{user_id}_{int(_time.time())}.xlsx"
 
-        def _fetch(url, dest, timeout=30):
-            resp = _requests.get(url, timeout=timeout)
-            with open(dest, "wb") as fp:
-                fp.write(resp.content)
+        from .core.file_fetch import fetch_file_component
 
         try:
-            await _asyncio.to_thread(_fetch, file_comp.url, temp_path)
+            await fetch_file_component(event, file_comp, temp_path)
         except Exception as e:
             clear_upload_state(umo)
             logger.error(f"[LetterGame] 题库文件下载失败: {e}")
@@ -3451,77 +3529,124 @@ class LetterGame(Star):
             return True
 
         try:
-            songs, duplicates, _headers, alias_map = parse_excel(
-                temp_path, "曲名", "是否是标准曲名"
-            )
+            from .core.bank_import import parse_bank_upload, merge_bank_upload
+            parsed = parse_bank_upload(temp_path)
         except Exception as e:
             clear_upload_state(umo)
             try:
                 temp_path.unlink()
             except OSError:
                 pass
-            await event.send(event.plain_result(
-                f"Excel 解析失败：{e}\n请确认表头有 曲名 和 是否是标准曲名 两列。"
-            ))
+            await event.send(event.plain_result(f"Excel 解析失败：{e}"))
             return True
-
-        if not songs:
-            clear_upload_state(umo)
-            try:
-                temp_path.unlink()
-            except OSError:
-                pass
-            await event.send(event.plain_result("Excel 里没有读取到曲目，已中止。"))
-            return True
-
-        dst_dir = BANK_DIR / name
-        dst_dir.mkdir(parents=True, exist_ok=True)
-        with open(dst_dir / "songs.json", "w", encoding="utf-8") as fp:
-            _json.dump(songs, fp, ensure_ascii=False, indent=2)
-
-        alias_added = 0
-        if alias_map:
-            ALIAS_DIR.mkdir(parents=True, exist_ok=True)
-            af = ALIAS_DIR / f"{name}.json"
-            current = {}
-            if af.exists():
-                try:
-                    with open(af, "r", encoding="utf-8") as fp:
-                        current = _json.load(fp)
-                except Exception:
-                    current = {}
-            if not isinstance(current, dict):
-                current = {}
-            for title, pieces in alias_map.items():
-                merged = list(current.get(title, []) or [])
-                for piece in pieces:
-                    if piece not in merged:
-                        merged.append(piece)
-                        alias_added += 1
-                current[title] = merged
-            with open(af, "w", encoding="utf-8") as fp:
-                _json.dump(current, fp, ensure_ascii=False, indent=2)
-
-        bank_manager.force_reload()
-        clear_upload_state(umo)
 
         try:
             temp_path.unlink()
         except OSError:
             pass
 
-        text = f"已导入题库 {name}，共 {len(songs)} 首。"
+        if not parsed.get("songs"):
+            clear_upload_state(umo)
+            await event.send(event.plain_result("Excel 里没有读取到曲目，已中止。"))
+            return True
+
+        result = merge_bank_upload(name, parsed)
+
+        set_upload_state(umo, {
+            "step": "awaiting_bank_import_confirm",
+            "bank_name": name,
+            "songs": result["songs"],
+            "aliases": result["aliases"],
+            "alias_added": result["alias_added"],
+            "summary": result["summary"],
+            "sender_id": user_id,
+        })
+
+        s = result["summary"]
+        lines = [
+            f"题库 {name} 导入预览（合并式，不覆盖原有内容）：",
+            f"识别 {parsed['kind']}，共 {len(parsed['songs'])} 首曲目",
+            f"新增 {s['added']} 首，补全 {s['filled']} 首（共 {s['filled_fields']} 个字段）",
+        ]
+        if result["alias_added"]:
+            lines.append(f"新别名 {result['alias_added']} 条")
+        lines.append("输入 1 确认写入，输入 2 取消。")
+        await event.send(event.plain_result("\n".join(lines)))
+        return True
+
+    async def _confirm_bank_import(self, event, user_id, umo, text, upload_state):
+        """确认/取消内置题库合并导入"""
+        import json as _json
+        from .core.paths import BANK_DIR, ALIAS_DIR, safe_mkdir
+
+        ans = (text or "").strip()
+        if ans == "2":
+            clear_upload_state(umo)
+            await event.send(event.plain_result("已取消导入。"))
+            return True
+        if ans != "1":
+            await event.send(event.plain_result("输入 1 确认写入，输入 2 取消。"))
+            return True
+
+        name = upload_state.get("bank_name", "")
+        songs = upload_state.get("songs") or []
+        aliases = upload_state.get("aliases") or {}
+        alias_added = upload_state.get("alias_added", 0)
+
+        safe_mkdir(BANK_DIR / name)
+        with open(BANK_DIR / name / "songs.json", "w", encoding="utf-8") as fp:
+            _json.dump(songs, fp, ensure_ascii=False, indent=2)
+        if aliases:
+            safe_mkdir(ALIAS_DIR)
+            with open(ALIAS_DIR / f"{name}.json", "w", encoding="utf-8") as fp:
+                _json.dump(aliases, fp, ensure_ascii=False, indent=2)
+
+        bank_manager.force_reload()
+        clear_upload_state(umo)
+        text_out = f"已写入题库 {name}，共 {len(songs)} 首。"
         if alias_added:
-            text += f"\n写入别名 {alias_added} 条。"
-        if duplicates:
-            text += f"\n有 {len(duplicates)} 个标准曲名重复，已按文件内容写入。"
-        await event.send(event.plain_result(text))
+            text_out += f"\n新写入别名 {alias_added} 条。"
+        await event.send(event.plain_result(text_out))
+        return True
+
+    async def _confirm_bank_sync(self, event, user_id, umo, text, upload_state):
+        """确认/取消启动时的题库信息同步"""
+        from .core import bank_sync
+
+        ans = (text or "").strip()
+        if ans == "1":
+            clear_upload_state(umo)
+            try:
+                results = bank_sync.sync_pending_banks()
+            except Exception as e:
+                logger.error(f"[LetterGame] 题库同步失败: {e}")
+                await event.send(event.plain_result(f"同步失败：{e}"))
+                return True
+            bank_sync.clear_pending()
+            bank_manager.force_reload()
+            lines = ["已从插件目录题库同步补全："]
+            for r in results:
+                if r.get("copied"):
+                    lines.append(f"· {r['bank']}：整份写入 {r['added']} 首")
+                else:
+                    lines.append(f"· {r['bank']}：新增 {r['added']} 首，补全 {r['filled']} 首")
+            await event.send(event.plain_result("\n".join(lines)))
+            return True
+
+        if ans == "2" or ans == "取消":
+            clear_upload_state(umo)
+            bank_sync.decline_for_this_version()
+            bank_sync.clear_pending()
+            await event.send(event.plain_result("已取消同步，本次插件更新前不再询问。"))
+            return True
+
+        await event.send(event.plain_result("输入 1 确认同步，输入 2 取消。"))
         return True
 
     # ---------------------- 内置题库导出 ----------------------
     @filter.command("导出题库")
     async def export_builtin_bank(self, event: AstrMessageEvent, args: str = ""):
-        """把题库导出为三列 CSV：曲名、是否是标准曲名、别名（仅管理员）"""
+        """把内置题库导出为 xlsx（信息表格式，含标签、标准标记、别名），并把文件发出去（仅管理员）"""
         event.call_llm = False
         event.stop_event()
 
@@ -3529,10 +3654,10 @@ class LetterGame(Star):
             await event.send(event.plain_result("只有管理员能用这个指令。"))
             return
 
-        import csv as _csv
         import json as _json
         import time as _time
         from .core.paths import BANK_DIR, ALIAS_DIR, PLUGIN_DATA_DIR
+        from .core.tag_fields import DIFF_ORDER
 
         names = []
         if BANK_DIR.is_dir():
@@ -3546,7 +3671,7 @@ class LetterGame(Star):
         if not parts:
             await event.send(event.plain_result(
                 "用法：/导出题库 [内置题库名]\n"
-                "导出三列：曲名、是否是标准曲名、别名。\n\n"
+                "导出为 xlsx：曲名、是否是标准曲名、别名，以及曲师、画师、章节、BPM、时长、各难度定数/物量/谱师/键型数等标签。\n\n"
                 "现有题库：\n" + "\n".join(f"· {n}" for n in names)
             ))
             return
@@ -3579,41 +3704,61 @@ class LetterGame(Star):
         if not isinstance(alias_data, dict):
             alias_data = {}
 
-        export_dir = PLUGIN_DATA_DIR / "exports"
-        export_dir.mkdir(parents=True, exist_ok=True)
-        out_file = export_dir / f"{name}_{_time.strftime('%Y%m%d_%H%M%S')}.csv"
+        from openpyxl import Workbook
+        wb = Workbook()
+        ws = wb.active
+        ws.title = "全曲信息"
+
+        header = ["曲名", "是否是标准曲名", "别名", "曲师名义", "画师名义", "画师",
+                  "章节", "添加版本", "更新日期", "BPM", "时长"]
+        for d in DIFF_ORDER:
+            header += [f"{d} 定数", f"{d} 物量", f"{d} 谱师名义", f"{d} 谱师"]
+            header += [f"{d} 蓝键数", f"{d} 黄键数", f"{d} 长条数", f"{d} 红键数", f"{d} 判定线数", f"{d} 噪域数量"]
+        header += ["曲目关系", "参赛情况", "键名"]
+        ws.append(header)
 
         rows = 0
-        with open(out_file, "w", encoding="utf-8-sig", newline="") as fp:
-            writer = _csv.writer(fp)
-            writer.writerow(["曲名", "是否是标准曲名", "别名"])
-            for item in songs:
-                if isinstance(item, str):
-                    title = item.strip()
-                    standard = True
-                elif isinstance(item, dict):
-                    title = str(item.get("title", "")).strip()
-                    standard = item.get("is_standard", True)
-                else:
-                    continue
-                if not title:
-                    continue
-                aliases = alias_data.get(title, []) or []
-                if not isinstance(aliases, list):
-                    aliases = [str(aliases)]
-                writer.writerow([
-                    title,
-                    "是" if standard else "否",
-                    "，".join(str(a) for a in aliases),
-                ])
-                rows += 1
+        for item in songs:
+            if isinstance(item, str):
+                item = {"title": item.strip(), "is_standard": True}
+            elif not isinstance(item, dict):
+                continue
+            title = str(item.get("title", "")).strip()
+            if not title:
+                continue
 
+            aliases = alias_data.get(title, []) or []
+            if not isinstance(aliases, list):
+                aliases = [str(aliases)]
+
+            charter = item.get("charter") if isinstance(item.get("charter"), dict) else {}
+            diff = item.get("diff") if isinstance(item.get("diff"), dict) else {}
+            extra = item.get("extra") if isinstance(item.get("extra"), dict) else {}
+
+            row = [title, "是" if item.get("is_standard", True) else "否",
+                   "，".join(str(a) for a in aliases),
+                   item.get("artist", ""), item.get("illustrator", ""), item.get("illustrator_real", ""),
+                   item.get("chapter", ""), item.get("version", ""), item.get("date", ""),
+                   item.get("bpm", ""), item.get("duration")]
+            for d in DIFF_ORDER:
+                sub = diff.get(d) if isinstance(diff.get(d), dict) else {}
+                row += [sub.get("lvl"), sub.get("notes"), charter.get(d, ""), sub.get("charter_real"),
+                        sub.get("tap"), sub.get("drag"), sub.get("hold"), sub.get("flick"),
+                        sub.get("line"), sub.get("noise")]
+            row += [extra.get("relation", ""), extra.get("competition", ""), extra.get("id", "")]
+            ws.append(["" if v is None else v for v in row])
+            rows += 1
+
+        export_dir = PLUGIN_DATA_DIR / "exports"
+        export_dir.mkdir(parents=True, exist_ok=True)
+        out_file = export_dir / f"{name}_{_time.strftime('%Y%m%d_%H%M%S')}.xlsx"
+        wb.save(out_file)
+
+        await event.send(MessageChain([Comp.File(file=str(out_file), name=out_file.name)]))
         await event.send(event.plain_result(
             f"已导出内置题库 {name}，共 {rows} 首。\n"
-            f"文件：{out_file}\n\n"
-            f"用 Excel 打开后另存为 xlsx，即可用 /上传题库 导回。"
+            f"xlsx 含标准标记、别名和各标签，可以直接用 /导入题库 {name} 合并导入。"
         ))
-
 
 
     @filter.command("曲目待审", alias={"songpending"})
@@ -3869,6 +4014,16 @@ class LetterGame(Star):
             self._song_fetch_started = True
             self._song_fetch_task = asyncio.create_task(self._song_fetch_loop())
             logger.info("[LetterGame] 曲目巡检已启动（每周五 21:00）")
+
+        # 启动检查：插件目录题库带的信息比 data 题库多时，挂个待确认
+        try:
+            from .core import bank_sync
+            banks = bank_sync.need_sync_banks()
+            if banks:
+                bank_sync.set_pending(banks)
+                logger.info(f"[LetterGame] 内置题库缺少信息，待管理员确认同步: {banks}")
+        except Exception as e:
+            logger.warning(f"[LetterGame] 启动检查内置题库同步失败: {e}")
 
     async def terminate(self):
         task = getattr(self, "_song_fetch_task", None)

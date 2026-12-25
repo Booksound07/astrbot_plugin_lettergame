@@ -9,9 +9,10 @@ from .scoring import (
     FAST_INTERVAL,
     FAST_TRIGGER_COUNT
 )
+from .paths import safe_mkdir
 
 PLUGIN_DATA_DIR = Path.home() / ".astrbot" / "data" / "plugin_data" / "astrbot_plugin_lettergame"
-PLUGIN_DATA_DIR.mkdir(parents=True, exist_ok=True)
+safe_mkdir(PLUGIN_DATA_DIR)
 STATE_FILE = PLUGIN_DATA_DIR / "game_state.json"
 
 class GameManager:

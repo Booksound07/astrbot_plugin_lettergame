@@ -61,8 +61,15 @@ async def handle_upload_file(event, user_id, umo, text, upload_state):
                 / f"{user_id}_{int(time.time())}.xlsx"
             )
 
-            # 下载和落盘放进线程，避免同步 requests 阻塞事件循环
-            await asyncio.to_thread(_download_to_file, comp.url, temp_path)
+            # 下载走兜底：AstrBot 升级后 File.url 可能是 http://undefined:undefined... 这种坏值
+            from .file_fetch import fetch_file_component
+            try:
+                await fetch_file_component(event, comp, temp_path)
+            except Exception as e:
+                logger.error(f"[LetterGame] 题库文件下载失败: {e}")
+                clear_upload_state(umo)
+                await event.send(event.plain_result(f"文件下载失败：{e}"))
+                return True
 
             file_path = temp_path
             break
@@ -331,8 +338,14 @@ async def handle_import_file(event, user_id, umo, text, upload_state):
                 / f"{user_id}_import_{int(time.time())}.xlsx"
             )
 
-            # 下载和落盘放进线程，避免同步 requests 阻塞事件循环
-            await asyncio.to_thread(_download_to_file, comp.url, temp_path)
+            from .file_fetch import fetch_file_component
+            try:
+                await fetch_file_component(event, comp, temp_path)
+            except Exception as e:
+                logger.error(f"[LetterGame] 别名文件下载失败: {e}")
+                clear_upload_state(umo)
+                await event.send(event.plain_result(f"文件下载失败：{e}"))
+                return True
 
             file_path = temp_path
             break

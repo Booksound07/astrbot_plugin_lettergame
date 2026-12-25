@@ -3,6 +3,7 @@ import json
 import time
 
 from .user_name_cache import update_user_name
+from .paths import safe_mkdir
 
 PLUGIN_DATA_DIR = (
     Path.home()
@@ -17,10 +18,7 @@ PRESET_DIR = (
     / "presets"
 )
 
-PRESET_DIR.mkdir(
-    parents=True,
-    exist_ok=True
-)
+safe_mkdir(PRESET_DIR)
 
 META_FILE = (
     PRESET_DIR
