@@ -38,6 +38,52 @@ safe_mkdir(CACHE_DIR)
 
 safe_mkdir(HELP_CACHE_DIR)
 
+# ============ 特别感谢 ============
+# 往下加名字就行，渲染时自动按每行最多 3 个居中排
+SPECIAL_THANKS = [
+    "咕的岛鸽",
+]
+
+THANKS_TITLE = "特别感谢"
+THANKS_PER_ROW = 3          # 每行最多几个
+THANKS_FONT_SIZE = 20
+THANKS_TITLE_FONT_SIZE = 24
+THANKS_ROW_GAP = 12         # 行间距
+THANKS_COL_GAP = 40         # 同一行里名字之间的最小间隔
+THANKS_TOP_GAP = 55         # 正文结束后到标题的距离
+THANKS_BOTTOM_PAD = 45      # 底部留白
+THANKS_MIN_WIDTH_RATIO = 0.55   # 名字行最多占卡片宽度的多少，超了自动缩字号
+
+
+def _layout_thanks_rows(names, font, max_width):
+    """把名单切成每行最多 THANKS_PER_ROW 个，返回 [[(名字, 宽度), ...], ...]"""
+    rows = []
+    for i in range(0, len(names), THANKS_PER_ROW):
+        chunk = [str(n) for n in names[i:i + THANKS_PER_ROW] if str(n).strip()]
+        if not chunk:
+            continue
+        measured = []
+        for name in chunk:
+            w = font.getbbox(name)[2]
+            measured.append((name, w))
+        rows.append(measured)
+    return rows
+
+
+def _thanks_block_height(rows):
+    """致谢区总高度：标题一行 + 各名字行 + 间距 + 底部留白"""
+    if not rows:
+        return 0
+    line_h = THANKS_FONT_SIZE + 8
+    return (
+        THANKS_TOP_GAP
+        + THANKS_TITLE_FONT_SIZE + 16
+        + len(rows) * line_h
+        + (len(rows) - 1) * THANKS_ROW_GAP
+        + THANKS_BOTTOM_PAD
+    )
+
+
 FONT_NAME = "NotoSansSChineseMedium.ttf"
 CARD_WIDTH = 880
 CARD_HEIGHT = 70
@@ -160,6 +206,11 @@ def render_help_image() -> str:
         height += 45
         height += len(section["items"]) * (CARD_HEIGHT + CARD_GAP)
         height += SECTION_GAP
+
+    # 底部特别感谢区占的高度
+    thanks_font = load_font(THANKS_FONT_SIZE)
+    thanks_rows = _layout_thanks_rows(SPECIAL_THANKS, thanks_font, width)
+    height += _thanks_block_height(thanks_rows)
 
     # 创建底图
     img = Image.new("RGBA", (width, height), (20, 20, 35))
@@ -300,6 +351,44 @@ def render_help_image() -> str:
             y += CARD_HEIGHT + CARD_GAP
 
         y += SECTION_GAP
+
+    # ======================= 特别感谢 =======================
+    if thanks_rows:
+        thanks_font = load_font(THANKS_FONT_SIZE)
+        thanks_title_font = load_font(THANKS_TITLE_FONT_SIZE)
+
+        # 名字行太长就缩字号
+        max_row_w = int(width * THANKS_MIN_WIDTH_RATIO)
+        cur_size = THANKS_FONT_SIZE
+        while cur_size > 10:
+            rows = _layout_thanks_rows(SPECIAL_THANKS, thanks_font, width)
+            widest = max((sum(w for _, w in r) + THANKS_COL_GAP * (len(r) - 1) for r in rows), default=0)
+            if widest <= max_row_w:
+                break
+            cur_size -= 1
+            thanks_font = load_font(cur_size)
+            thanks_rows = _layout_thanks_rows(SPECIAL_THANKS, thanks_font, width)
+
+        y += THANKS_TOP_GAP
+
+        # 标题单独一行，居中
+        tw = thanks_title_font.getbbox(THANKS_TITLE)[2]
+        draw.text(
+            ((width - tw) // 2, y),
+            THANKS_TITLE,
+            fill=(255, 255, 255),
+            font=thanks_title_font,
+        )
+        y += THANKS_TITLE_FONT_SIZE + 16
+
+        line_h = cur_size + 8
+        for row in thanks_rows:
+            total_w = sum(w for _, w in row) + THANKS_COL_GAP * (len(row) - 1)
+            x = (width - total_w) // 2
+            for name, w in row:
+                draw.text((x, y), name, fill=(220, 220, 230), font=thanks_font)
+                x += w + THANKS_COL_GAP
+            y += line_h + THANKS_ROW_GAP
 
     output_path = HELP_CACHE_DIR / f"help_{int(time.time())}.png"
     img.save(output_path)

@@ -57,27 +57,27 @@ def _write_bytes(dest, data: bytes):
     Path(dest).write_bytes(data)
 
 
-def _consume_result(ret, dest) -> bool:
-    """把 OneBot API 的返回转成文件写到 dest，成功返回 True"""
+async def _consume_result(ret, dest) -> bool:
+    """把 OneBot API 的返回转成文件写到 dest，成功返回 True（阻塞操作一律进线程）"""
     if ret is None:
         return False
     if isinstance(ret, str):
         if ret.startswith("base64://"):
             try:
-                _write_bytes(dest, base64.b64decode(ret[len("base64://"):]))
+                await asyncio.to_thread(_write_bytes, dest, base64.b64decode(ret[len("base64://"):]))
                 return True
             except Exception:
                 return False
         if ret.startswith(("http://", "https://")) and _ok_url(ret):
             try:
-                _download_to(ret, dest)
+                await asyncio.to_thread(_download_to, ret, dest)
                 return True
             except Exception:
                 return False
         p = Path(ret)
         try:
             if p.is_file():
-                shutil.copyfile(p, dest)
+                await asyncio.to_thread(shutil.copyfile, p, dest)
                 return True
         except OSError:
             return False
@@ -89,7 +89,8 @@ def _consume_result(ret, dest) -> bool:
         b64 = inner.get("base64") or inner.get("file_base64")
         if isinstance(b64, str) and b64:
             try:
-                _write_bytes(dest, base64.b64decode(b64[len("base64://"):] if b64.startswith("base64://") else b64))
+                raw_b64 = b64[len("base64://"):] if b64.startswith("base64://") else b64
+                await asyncio.to_thread(_write_bytes, dest, base64.b64decode(raw_b64))
                 return True
             except Exception:
                 pass
@@ -98,7 +99,7 @@ def _consume_result(ret, dest) -> bool:
             u = inner.get(key)
             if _ok_url(u):
                 try:
-                    _download_to(u, dest)
+                    await asyncio.to_thread(_download_to, u, dest)
                     return True
                 except Exception:
                     pass
@@ -109,19 +110,20 @@ def _consume_result(ret, dest) -> bool:
                 continue
             if f.startswith("base64://"):
                 try:
-                    _write_bytes(dest, base64.b64decode(f[len("base64://"):]))
+                    await asyncio.to_thread(_write_bytes, dest, base64.b64decode(f[len("base64://"):]))
                     return True
                 except Exception:
                     continue
             if _ok_url(f):
                 try:
-                    _download_to(f, dest)
+                    await asyncio.to_thread(_download_to, f, dest)
                     return True
                 except Exception:
                     continue
             try:
-                if Path(f).is_file():
-                    shutil.copyfile(f, dest)
+                fp = Path(f)
+                if fp.is_file():
+                    await asyncio.to_thread(shutil.copyfile, fp, dest)
                     return True
             except OSError:
                 pass
@@ -166,7 +168,7 @@ async def _try_onebot(event, dest, data) -> bool:
             ret = await bot.call_action(action, **params)
         except Exception:
             continue
-        if _consume_result(ret, dest):
+        if await _consume_result(ret, dest):
             return True
     return False
 
@@ -192,7 +194,7 @@ async def fetch_file_component(event, file_comp, dest) -> None:
         try:
             p = Path(local)
             if p.is_file():
-                shutil.copyfile(p, dest)
+                await asyncio.to_thread(shutil.copyfile, p, dest)
                 return
         except OSError:
             pass

@@ -23,12 +23,8 @@ ALIAS_DIR = PLUGIN_DATA_DIR / "aliases"
 PLUGIN_DATA_ROOT = PLUGIN_DATA_DIR.resolve()
 
 def _warn(msg: str) -> None:
-    try:
-        from astrbot.api import logger
-        logger.warning(msg)
-    except Exception:
-        import logging
-        logging.getLogger("astrbot_plugin_lettergame").warning(msg)
+    from astrbot.api import logger
+    logger.warning(msg)
 
 
 def find_blocking_file(path) -> "Path | None":
