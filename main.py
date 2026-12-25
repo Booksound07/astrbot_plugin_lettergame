@@ -2474,7 +2474,7 @@ class LetterGame(Star):
         target = extract_args(event)
         if not target:
             await event.send(event.plain_result(
-                "用法：/查曲 [曲名或别名]\n"
+                "用法/查曲 [曲名或别名]\n"
                 "或按标签筛选：/查曲 in定数>=16 and bpm>=190 and 章节=c8\n"
                 "（条件用 and 连接，比较符两边不能有空格，可加 phigros/rizline/milthm/orzmic 限定题库）"
             ))
