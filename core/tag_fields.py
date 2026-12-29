@@ -60,6 +60,15 @@ def _charter(song, d):
     return ""
 
 
+def _charter_values(song, d):
+    """单个难度的谱师：名义 + 真名都算"""
+    out = []
+    for v in (_charter(song, d), _diff(song, d).get("charter_real")):
+        if v is not None and str(v).strip():
+            out.append(str(v))
+    return out
+
+
 def has_diff(song, d):
     """某难度有没有谱面：有谱师名义，或者该难度下有任一字段就算有"""
     if str(_charter(song, d) or "").strip():
@@ -184,7 +193,7 @@ _BASE_DEFS = [
 
 # 每难度都有的一组成员：(中文后缀, 英文别名, 类型, 取值函数(song, 难度))
 _DIFF_DEFS = [
-    ("谱师", ["谱师名义", "charter"], "text", lambda s, d: _charter(s, d)),
+    ("谱师", ["谱师名义", "charter"], "text", _charter_values),
     ("谱师真名", ["真实谱师", "谱师real", "charterreal"], "text", lambda s, d: _diff(s, d).get("charter_real")),
     ("定数", ["lvl", "难度"], "num", lambda s, d: _diff(s, d).get("lvl")),
     ("物量", ["notes", "note"], "num", lambda s, d: _diff(s, d).get("notes")),
@@ -216,8 +225,9 @@ def _build_fields():
         dlow = d.lower()
         for suffix, en_aliases, kind, getter in _DIFF_DEFS:
             names = [f"{d}{suffix}", f"{dlow}{suffix}"] + [f"{dlow}{a}" for a in en_aliases]
+            extra = {"int_part": True} if suffix == "定数" else {}
             register({"name": f"{dlow}{suffix}", "names": names, "kind": kind, "scope": "phigros",
-                      "diff": d, "get": lambda s, d=d, g=getter: g(s, d)})
+                      "diff": d, "get": lambda s, d=d, g=getter: g(s, d), **extra})
 
     # 不带难度前缀的版本：任一难度满足就算命中（定数>=16 = 有任一难度定数>=16）
     for suffix, en_aliases, kind, getter in _DIFF_DEFS:
@@ -225,11 +235,14 @@ def _build_fields():
             vals = []
             for d in DIFF_ORDER:
                 v = g(s, d)
-                if v is not None and str(v).strip() != "":
+                if isinstance(v, (list, tuple)):
+                    vals.extend(x for x in v if x is not None and str(x).strip() != "")
+                elif v is not None and str(v).strip() != "":
                     vals.append(v)
             return vals
+        extra = {"int_part": True} if suffix == "定数" else {}
         register({"name": en_aliases[0], "names": [suffix] + list(en_aliases), "kind": kind,
-                  "scope": "phigros", "multi": True, "get": _any_values})
+                  "scope": "phigros", "multi": True, "get": _any_values, **extra})
     return fields, index
 
 

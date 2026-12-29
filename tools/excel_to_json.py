@@ -34,7 +34,7 @@ import unicodedata
 import xml.etree.ElementTree as ET
 
 # ======================== 配置区 ========================
-EXCEL_FILE = "Rizline开字母速查表.xlsx"
+EXCEL_FILE = "注意这里要填表名.xlsx"
 JSON_FILE = "songs.json"
 
 # 表头在第几行（从 1 开始数）。
@@ -116,42 +116,80 @@ def col_to_num(col):
     return value
 
 
+def _sheet_files(z):
+    try:
+        wb = ET.fromstring(z.read("xl/workbook.xml"))
+        rels = ET.fromstring(z.read("xl/_rels/workbook.xml.rels"))
+    except KeyError:
+        return []
+    relmap = {}
+    for r in rels:
+        rid = r.attrib.get("Id")
+        target = r.attrib.get("Target", "")
+        if rid:
+            relmap[rid] = target
+    ns_r = "{http://schemas.openxmlformats.org/officeDocument/2006/relationships}id"
+    out = []
+    for s in wb.findall(".//a:sheet", NS):
+        name = s.attrib.get("name", "")
+        rid = s.attrib.get(ns_r) or s.attrib.get("r:id", "")
+        target = relmap.get(rid, "")
+        if not target:
+            continue
+        if target.startswith("/"):
+            path = target.lstrip("/")
+        elif target.startswith("xl/"):
+            path = target
+        else:
+            path = "xl/" + target
+        out.append((name, path))
+    return out
+
+
 def read_sheet(z, shared_strings):
-    """读取第一张表，返回 [ {列号: 文本}, ... ]"""
-    data = z.read("xl/worksheets/sheet1.xml")
+    """读取第一张表，返回 [ {列号: 文本}, ... ]；空单元格不写入"""
+    sheets = _sheet_files(z)
+    if not sheets:
+        raise ValueError("工作簿里找不到工作表")
+    data = z.read(sheets[0][1])
     root = ET.fromstring(data)
     rows = []
 
     for row in root.findall(".//a:row", NS):
         row_data = {}
+        last_col = 0
 
         for cell in row.findall("a:c", NS):
             ref = cell.attrib.get("r", "")
             col = "".join(x for x in ref if x.isalpha())
-            col_num = col_to_num(col)
+            if col:
+                col_num = col_to_num(col)
+            else:
+                col_num = last_col + 1
+            last_col = col_num
 
             cell_type = cell.attrib.get("t")
             v = cell.find("a:v", NS)
+            value = ""
 
             if v is None:
                 # 内联字符串：<is><t>...</t></is>
                 # openpyxl、部分在线表格导出会这么写
                 inline = cell.find("a:is", NS)
                 if inline is not None:
-                    text = "".join(
+                    value = "".join(
                         t.text or "" for t in inline.iter()
                         if t.tag.endswith("}t")
                     )
-                    if text:
-                        row_data[col_num] = text
-                continue
-
-            if cell_type == "s":
+            elif cell_type == "s":
                 idx = int(v.text)
                 if idx < len(shared_strings):
-                    row_data[col_num] = shared_strings[idx]
+                    value = shared_strings[idx]
             else:
-                row_data[col_num] = v.text
+                value = v.text or ""
+
+            if value is not None and str(value).strip():
+                row_data[col_num] = value
 
         rows.append(row_data)
 

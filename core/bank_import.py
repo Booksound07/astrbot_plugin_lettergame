@@ -16,10 +16,27 @@ def _norm(text):
     return re.sub(r"\s+", "", s)
 
 
+def _col_num(ref):
+    """把单元格坐标（如 B12）的列字母转成 1 开始的列号；坐标缺失返回 None。"""
+    letters = []
+    for ch in str(ref or ""):
+        if ch.isalpha():
+            letters.append(ch)
+        else:
+            break
+    if not letters:
+        return None
+    value = 0
+    for ch in letters:
+        value = value * 26 + (ord(ch.upper()) - 64)
+    return value
+
+
 def _read_rows(xlsx_path):
-    """读 xlsx 第一个 sheet，返回 [dict(表头->值), ...]"""
+    """读 xlsx 第一个 sheet，返回 [dict(表头->值), ...]；空单元格不写入"""
     import zipfile
     import xml.etree.ElementTree as ET
+    from .song_tags import _sheet_files
 
     NS = {"a": "http://schemas.openxmlformats.org/spreadsheetml/2006/main"}
     with zipfile.ZipFile(xlsx_path) as z:
@@ -30,28 +47,48 @@ def _read_rows(xlsx_path):
                 shared.append("".join(t.text or "" for t in si.iter() if t.tag.endswith("}t")))
         except KeyError:
             pass
-        root = ET.fromstring(z.read("xl/worksheets/sheet1.xml"))
+        sheets = _sheet_files(z)
+        if not sheets:
+            raise ValueError("工作簿里找不到工作表")
+        root = ET.fromstring(z.read(sheets[0][1]))
         rows = []
         for r in root.findall(".//a:row", NS):
-            vals = []
+            cells = {}
+            last_col = 0
             for c in r.findall("a:c", NS):
+                col = _col_num(c.attrib.get("r", ""))
+                if col is None:
+                    col = last_col + 1
+                last_col = col
                 t = c.attrib.get("t")
                 v = c.find("a:v", NS)
                 txt = v.text if v is not None else ""
                 if t == "s":
-                    vals.append(shared[int(txt)] if txt else "")
+                    text = shared[int(txt)] if txt else ""
                 elif t == "inlineStr":
-                    vals.append("".join(x.text or "" for x in c.iter() if x.tag.endswith("}t")))
+                    text = "".join(x.text or "" for x in c.iter() if x.tag.endswith("}t"))
                 else:
-                    vals.append(txt or "")
-            rows.append(vals)
+                    text = txt or ""
+                if text is not None and str(text).strip():
+                    cells[col] = str(text)
+            rows.append(cells)
     if not rows:
-        return []
-    header = [str(h).strip() for h in rows[0]]
+        return [], []
+    header = {}
+    for col, text in rows[0].items():
+        h = str(text).strip()
+        if h:
+            header[col] = h
+    headers = [header[col] for col in sorted(header)]
     out = []
-    for r in rows[1:]:
-        out.append({header[i]: (r[i] if i < len(r) else "") for i in range(len(header))})
-    return out
+    for row in rows[1:]:
+        rec = {}
+        for col, h in header.items():
+            val = row.get(col)
+            if val is not None and str(val).strip():
+                rec[h] = val
+        out.append(rec)
+    return headers, out
 
 
 def _col(rec, name):
@@ -86,10 +123,9 @@ def parse_bank_upload(xlsx_path):
     表里可以同时有速查表的列（是否是标准曲名、别名）和信息表的列（曲师名义、章节、定数…），
     两边都认，缺哪边就只用另一边。
     """
-    rows = _read_rows(xlsx_path)
+    headers, rows = _read_rows(xlsx_path)
     if not rows:
         raise ValueError("表格里没有内容")
-    headers = list(rows[0].keys())
     hs = {_norm(h) for h in headers if h}
     if "曲名" not in hs:
         raise ValueError("缺少「曲名」列")
@@ -100,7 +136,7 @@ def parse_bank_upload(xlsx_path):
     standard_col = "是否是标准曲名" if "是否是标准曲名" in hs else "标准曲名"
     builder = None
     if has_info:
-        from ..tools.xlsx_to_tags import build_tags
+        from .song_tags import build_tags
         builder = build_tags
 
     songs = []

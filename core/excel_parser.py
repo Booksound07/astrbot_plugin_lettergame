@@ -53,16 +53,53 @@ def col_to_num(col):
         value = value * 26 + (ord(ch.upper()) - 64)
     return value
 
+def _sheet_files(z):
+    try:
+        wb = ET.fromstring(z.read("xl/workbook.xml"))
+        rels = ET.fromstring(z.read("xl/_rels/workbook.xml.rels"))
+    except KeyError:
+        return []
+    relmap = {}
+    for r in rels:
+        rid = r.attrib.get("Id")
+        target = r.attrib.get("Target", "")
+        if rid:
+            relmap[rid] = target
+    ns_r = "{http://schemas.openxmlformats.org/officeDocument/2006/relationships}id"
+    out = []
+    for s in wb.findall(".//a:sheet", NS):
+        name = s.attrib.get("name", "")
+        rid = s.attrib.get(ns_r) or s.attrib.get("r:id", "")
+        target = relmap.get(rid, "")
+        if not target:
+            continue
+        if target.startswith("/"):
+            path = target.lstrip("/")
+        elif target.startswith("xl/"):
+            path = target
+        else:
+            path = "xl/" + target
+        out.append((name, path))
+    return out
+
+
 def read_sheet(z, shared_strings):
-    data = z.read("xl/worksheets/sheet1.xml")
-    root = ET.fromstring(data)
+    sheets = _sheet_files(z)
+    if not sheets:
+        raise ValueError("工作簿里找不到工作表")
+    root = ET.fromstring(z.read(sheets[0][1]))
     rows = []
     for row in root.findall(".//a:row", NS):
         row_data = {}
+        last_col = 0
         for cell in row.findall("a:c", NS):
             ref = cell.attrib.get("r", "")
             col = "".join(x for x in ref if x.isalpha())
-            col_num = col_to_num(col)
+            if col:
+                col_num = col_to_num(col)
+            else:
+                col_num = last_col + 1
+            last_col = col_num
             value = ""
             cell_type = cell.attrib.get("t")
             v = cell.find("a:v", NS)
@@ -70,20 +107,18 @@ def read_sheet(z, shared_strings):
                 # 内联字符串：<is><t>...</t></is>（openpyxl 等工具会这么写）
                 inline = cell.find("a:is", NS)
                 if inline is not None:
-                    text = "".join(
+                    value = "".join(
                         t.text or "" for t in inline.iter()
                         if t.tag.endswith("}t")
                     )
-                    if text:
-                        row_data[col_num] = text
-                continue
-            if cell_type == "s":
+            elif cell_type == "s":
                 idx = int(v.text)
                 if idx < len(shared_strings):
                     value = shared_strings[idx]
             else:
-                value = v.text
-            row_data[col_num] = value
+                value = v.text or ""
+            if value is not None and str(value).strip():
+                row_data[col_num] = value
         rows.append(row_data)
     return rows
 

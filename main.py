@@ -237,6 +237,7 @@ class LetterGame(Star):
                 bank_sync.has_pending()
                 and not get_upload_state(umo)
                 and self.is_plugin_admin(event)
+                and event.is_private_chat()
             ):
                 pending_data = bank_sync.get_pending() or {}
                 banks = pending_data.get("banks") or []
@@ -953,7 +954,7 @@ class LetterGame(Star):
             )
 
             # 生成题目板图片
-            from .board_image_renderer import render_board_image
+            from .core.board_image_renderer import render_board_image
 
             img_path = render_board_image(
                 st["questions"],
@@ -2475,14 +2476,14 @@ class LetterGame(Star):
         if not target:
             await event.send(event.plain_result(
                 "用法/查曲 [曲名或别名]\n"
-                "或按标签筛选：/查曲 in定数>=16 and bpm>=190 and 章节=c8\n"
-                "（条件用 and 连接，比较符两边不能有空格，可加 phigros/rizline/milthm/orzmic 限定题库）"
+                "或按标签筛选：/查曲 in定数>=16 and bpm>=190 or 章节=c8\n"
+                "（支持 and/or，and 优先；含 and/or 的文本用引号包住，比较符两边不能有空格，可加 phigros/rizline/milthm/orzmic 限定题库）"
             ))
             return
 
         user_id = event.get_sender_id()
 
-        # ===== 标签条件筛选：出现 and、比较符或题库名就走这里 =====
+        # ===== 标签条件筛选：出现 and/or、比较符或题库名就走这里 =====
         from .core.tag_query import parse_tag_query, filter_songs, describe_conds
         parsed = parse_tag_query(target)
         if parsed["is_tag"]:
@@ -3443,6 +3444,10 @@ class LetterGame(Star):
         event.call_llm = False
         event.stop_event()
 
+        if event.get_group_id():
+            await event.send(event.plain_result("请私聊使用此命令导入题库。"))
+            return
+
         if not self.is_plugin_admin(event):
             await event.send(event.plain_result("只有管理员能用这个指令。"))
             return
@@ -3482,6 +3487,7 @@ class LetterGame(Star):
         set_upload_state(event.unified_msg_origin, {
             "step": "awaiting_bank_import",
             "bank_name": name,
+            "sender_id": str(event.get_sender_id()),
         })
 
         head = ""
@@ -3499,6 +3505,9 @@ class LetterGame(Star):
         import time as _time
         import requests as _requests
         from .core.paths import PLUGIN_DATA_DIR
+
+        if str(user_id) != str(upload_state.get("sender_id", "")) or not self.is_plugin_admin(event):
+            return True
 
         name = str(upload_state.get("bank_name", "")).strip()
         if not name:
@@ -3579,6 +3588,10 @@ class LetterGame(Star):
         import json as _json
         from .core.paths import BANK_DIR, ALIAS_DIR, safe_mkdir
 
+        if str(user_id) != str(upload_state.get("sender_id", "")) or not self.is_plugin_admin(event):
+            await event.send(event.plain_result("只有发起导入的管理员可以确认。"))
+            return True
+
         ans = (text or "").strip()
         if ans == "2":
             clear_upload_state(umo)
@@ -3612,6 +3625,10 @@ class LetterGame(Star):
     async def _confirm_bank_sync(self, event, user_id, umo, text, upload_state):
         """确认/取消启动时的题库信息同步"""
         from .core import bank_sync
+
+        if str(user_id) != str(upload_state.get("sender_id", "")) or not self.is_plugin_admin(event):
+            await event.send(event.plain_result("只有发起人可以确认题库同步。"))
+            return True
 
         ans = (text or "").strip()
         if ans == "1":
@@ -3649,6 +3666,10 @@ class LetterGame(Star):
         """把内置题库导出为 xlsx（信息表格式，含标签、标准标记、别名），并把文件发出去（仅管理员）"""
         event.call_llm = False
         event.stop_event()
+
+        if event.get_group_id():
+            await event.send(event.plain_result("请私聊使用此命令导出题库。"))
+            return
 
         if not self.is_plugin_admin(event):
             await event.send(event.plain_result("只有管理员能用这个指令。"))

@@ -45,7 +45,7 @@ async def show_song_info(event, song, user_id: str = None):
             head = name
             real = sub.get("charter_real")
             if real and real != name:
-                head += f"（真名 {real}）"
+                head += f"（{real}）"
             tail = []
             if sub.get("lvl") is not None:
                 tail.append(f"定数 {sub['lvl']:g}")

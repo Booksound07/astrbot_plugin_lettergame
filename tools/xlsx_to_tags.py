@@ -1,16 +1,29 @@
 # -*- coding: utf-8 -*-
-"""Phigros 曲目信息表 xlsx -> songs.json 标签 + 翻译进别名。
+"""Phigros 曲目信息表 xlsx -> songs.json 标签 + 翻译进别名（仅限 Phigros）。
+
+注意：列名是按 Phigros-曲目信息表 的表头写死的（曲师名义 / 画师名义 / 章节 / 定数…），
+目前只支持 Phigros 的信息表。别的游戏的信息表列名不一样，直接拿来跑会认不出字段。
 
 用法：
-    python tools/xlsx_to_tags.py "Phigros-曲目信息表 4.0.1.2.xlsx" songs.json [aliases.json]
+    把本脚本和 xlsx、songs.json 放在同一个文件夹，改好下面的「配置区」直接运行即可，
+    不加参数时按配置区里的文件名读取、写入；
+    也可以在命令行里指定：
+        python tools/xlsx_to_tags.py "Phigros-曲目信息表 4.0.1.2.xlsx" songs.json [aliases.json] [--sheet 表名]
+
+要改的东西全在下面的「配置区」里：
+    EXCEL_FILE    要读的曲目信息表文件名
+    SONGS_FILE    要写入标签的 songs.json 文件名
+    ALIASES_FILE  别名库 json 文件名，填 "" 就不写翻译进别名
+    SHEET_NAME    要读的表名
 
 做的事：
-    1. 读 xlsx 的「全曲信息表」那个 sheet
+    1. 读 xlsx 的「全曲信息表」那个 sheet（默认；可用 --sheet 指定别的表名）
     2. 按曲名匹配 songs.json 里的条目，把标签写进对应字段
     3. 非标准曲目（is_standard 为 False）一律不动
     4. 翻译写进别名文件里，已有或撞名就跳过
 只用标准库，不需要装 openpyxl。
 """
+
 
 import datetime
 import json
@@ -21,9 +34,26 @@ import unicodedata
 import zipfile
 import xml.etree.ElementTree as ET
 
+# ======================== 配置区 ========================
+EXCEL_FILE = "Phigros-曲目信息表.xlsx"
+SONGS_FILE = "songs.json"
+ALIASES_FILE = "aliases.json"
+SHEET_NAME = "全曲信息表"
+# ========================================================
+
 NS = {"a": "http://schemas.openxmlformats.org/spreadsheetml/2006/main"}
 DIFFS = ["EZ", "HD", "IN", "AT", "LY", "SP"]
 EXCEL_EPOCH = datetime.date(1899, 12, 30)
+
+# 脚本所在目录。配置区里写相对文件名时会以这里为基准
+BASE_DIR = os.path.dirname(os.path.abspath(__file__))
+
+
+def resolve_path(path):
+    """相对路径按脚本所在目录解析，绝对路径原样返回"""
+    if os.path.isabs(path):
+        return path
+    return os.path.join(BASE_DIR, path)
 
 
 def _cell_text(c, shared):
@@ -37,8 +67,76 @@ def _cell_text(c, shared):
     return txt or ""
 
 
-def read_sheet(xlsx_path, sheet_index=1):
-    """返回 [dict(表头->值), ...]"""
+DEFAULT_SHEET_NAME = "全曲信息表"
+
+
+def _sheet_files(z):
+    """返回 [(表名, 对应 xml 路径), ...]"""
+    try:
+        wb = ET.fromstring(z.read("xl/workbook.xml"))
+        rels = ET.fromstring(z.read("xl/_rels/workbook.xml.rels"))
+    except KeyError:
+        return []
+    relmap = {}
+    for r in rels:
+        rid = r.attrib.get("Id")
+        target = r.attrib.get("Target", "")
+        if rid:
+            relmap[rid] = target
+    ns_r = "{http://schemas.openxmlformats.org/officeDocument/2006/relationships}id"
+    out = []
+    for s in wb.findall(".//a:sheet", NS):
+        name = s.attrib.get("name", "")
+        rid = s.attrib.get(ns_r) or s.attrib.get("r:id", "")
+        target = relmap.get(rid, "")
+        if not target:
+            continue
+        if target.startswith("/"):
+            path = target.lstrip("/")
+        elif target.startswith("xl/"):
+            path = target
+        else:
+            path = "xl/" + target
+        out.append((name, path))
+    return out
+
+
+def _col_num(ref):
+    """把单元格坐标（如 B12）的列字母转成 1 开始的列号；坐标缺失返回 None。"""
+    letters = []
+    for ch in str(ref or ""):
+        if ch.isalpha():
+            letters.append(ch)
+        else:
+            break
+    if not letters:
+        return None
+    value = 0
+    for ch in letters:
+        value = value * 26 + (ord(ch.upper()) - 64)
+    return value
+
+
+def _row_cells(row, shared):
+    """按单元格 r 坐标读取一行；空单元格不写入。"""
+    cells = {}
+    last_col = 0
+    for c in row.findall("a:c", NS):
+        col = _col_num(c.attrib.get("r", ""))
+        if col is None:
+            col = last_col + 1
+        last_col = col
+        text = _cell_text(c, shared)
+        if text is not None and str(text).strip():
+            cells[col] = str(text)
+    return cells
+
+
+def read_sheet(xlsx_path, sheet_index=1, sheet_name=None):
+    """读表，返回 [dict(表头->值), ...]；空单元格不入 dict。
+
+    sheet_name 给了就按表名找；没给就按第 sheet_index 张表，找不到就报错。
+    """
     with zipfile.ZipFile(xlsx_path) as z:
         shared = []
         try:
@@ -47,20 +145,43 @@ def read_sheet(xlsx_path, sheet_index=1):
                 shared.append("".join(t.text or "" for t in si.iter() if t.tag.endswith("}t")))
         except KeyError:
             pass
-        root = ET.fromstring(z.read(f"xl/worksheets/sheet{sheet_index}.xml"))
-        rows = [[_cell_text(c, shared) for c in r.findall("a:c", NS)]
-                for r in root.findall(".//a:row", NS)]
+        sheets = _sheet_files(z)
+        sheet_path = None
+        if sheet_name:
+            for name, path in sheets:
+                if name == sheet_name:
+                    sheet_path = path
+                    break
+            if sheet_path is None:
+                raise ValueError(
+                    "找不到表「%s」，这个文件里的表有：%s"
+                    % (sheet_name, [n for n, _ in sheets])
+                )
+        else:
+            if sheet_index < 1 or sheet_index > len(sheets):
+                raise ValueError(
+                    "找不到第 %s 张表，这个文件里的表有：%s"
+                    % (sheet_index, [n for n, _ in sheets])
+                )
+            sheet_path = sheets[sheet_index - 1][1]
+        root = ET.fromstring(z.read(sheet_path))
+        rows = [_row_cells(r, shared) for r in root.findall(".//a:row", NS)]
     if not rows:
         return []
-    header = [h.strip() for h in rows[0]]
+    header = {}
+    for col, text in rows[0].items():
+        h = str(text).strip()
+        if h:
+            header[col] = h
     out = []
-    for r in rows[1:]:
+    for row in rows[1:]:
         rec = {}
-        for i, h in enumerate(header):
-            rec[h] = r[i] if i < len(r) else ""
+        for col, h in header.items():
+            val = row.get(col)
+            if val is not None and str(val).strip():
+                rec[h] = val
         out.append(rec)
     return out
-
 
 def _norm(text):
     s = unicodedata.normalize("NFKC", str(text or "")).lower()
@@ -235,12 +356,27 @@ def add_translations(rows, songs, alias_path):
 
 
 def main(argv):
-    if len(argv) < 3:
+    args = list(argv[1:])
+    sheet = SHEET_NAME
+    if "--sheet" in args:
+        i = args.index("--sheet")
+        sheet = args[i + 1] if i + 1 < len(args) else None
+        del args[i:i + 2]
+    xlsx = args[0] if len(args) >= 1 else EXCEL_FILE
+    songs_path = args[1] if len(args) >= 2 else SONGS_FILE
+    alias_path = args[2] if len(args) > 2 else (ALIASES_FILE or None)
+    if not xlsx or not songs_path:
         print(__doc__)
         return 1
-    xlsx, songs_path = argv[1], argv[2]
-    alias_path = argv[3] if len(argv) > 3 else None
-    rows = read_sheet(xlsx)
+    xlsx, songs_path = resolve_path(xlsx), resolve_path(songs_path)
+    if alias_path:
+        alias_path = resolve_path(alias_path)
+    sheet = sheet or DEFAULT_SHEET_NAME
+    rows = read_sheet(xlsx, sheet_name=sheet)
+    if not rows:
+        print("表格里没有内容")
+        return 1
+
     with open(songs_path, "r", encoding="utf-8") as f:
         songs = json.load(f)
     stats = merge_into_songs(rows, songs)
